@@ -1,5 +1,5 @@
-import { Dialog, Transition } from "@headlessui/react";
-import { Fragment, useState } from "react";
+import { Dialog } from "@headlessui/react";
+import { useEffect, useMemo, useState } from "react";
 
 import { bytesToHumanReadableString } from "../helpers";
 import { useDispatch } from "react-redux";
@@ -81,6 +81,17 @@ const FileUploader = (props: Props) => {
   const dispatch = useDispatch<AppDispatch>();
   const [attachment, setAttachment] = useState<File | undefined>(undefined);
 
+  const previewUrl = useMemo(() => {
+    if (!attachment) return "";
+    return URL.createObjectURL(attachment);
+  }, [attachment]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   const handleChanges = (file: File): boolean => {
     if (file) {
       if (!checkType(file, types)) {
@@ -109,8 +120,9 @@ const FileUploader = (props: Props) => {
   };
 
   const handleInputChange = (ev: any) => {
-    const file = ev.target.files[0];
+    const file = ev.target.files?.[0];
     ev.target.value = "";
+    if (!file) return;
 
     const success = handleChanges(file);
     if (success) {
@@ -120,40 +132,29 @@ const FileUploader = (props: Props) => {
 
   const onClose = () => {
     setAttachment(undefined);
-    props.setShowUploader();
+    props.setShowUploader(false);
   };
 
   return (
-    <Transition.Root show={props.showModal || false} as={Fragment}>
-      <Dialog as="div" className="relative z-[60]" onClose={() => null}>
-        <Transition.Child
-          as={Fragment}
-          enter="ease-out duration-300"
-          enterFrom="opacity-0"
-          enterTo="opacity-100"
-          leave="ease-in duration-200"
-          leaveFrom="opacity-100"
-          leaveTo="opacity-0"
-        >
-          <div className="fixed inset-0 bg-black bg-opacity-75 transition-opacity" />
-        </Transition.Child>
+    <Dialog
+      open={Boolean(props.showModal)}
+      as="div"
+      className="relative z-[60]"
+      onClose={onClose}
+    >
+      <div
+        className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+        aria-hidden="true"
+      />
 
-        <div className="fixed z-10 inset-0 overflow-y-auto">
-          <div className="flex items-end sm:items-center justify-center min-h-full p-4 text-center sm:p-0">
-            <Transition.Child
-              as={Fragment}
-              enter="ease-out duration-300"
-              enterFrom="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-              enterTo="opacity-100 translate-y-0 sm:scale-100"
-              leave="ease-in duration-200"
-              leaveFrom="opacity-100 translate-y-0 sm:scale-100"
-              leaveTo="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-            >
-              <Dialog.Panel className="relative custom-bg animate-border border rounded-lg  text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:max-w-lg sm:w-full ">
-                <div className="bg-gray-900 px-4 pt-5 pb-4">
-                  <div className="hidden sm:block absolute top-0 right-0 pt-4 pr-4 border-none">
-                    <div
-                      className="text-gray-600   rounded-md bg-gray-900 hover:text-white "
+      <div className="fixed z-10 inset-0 overflow-y-auto">
+        <div className="flex items-end sm:items-center justify-center min-h-full p-4 text-center sm:p-0">
+          <Dialog.Panel className="relative bg-zinc-900 border border-zinc-700/80 rounded-xl text-left overflow-hidden shadow-2xl w-full sm:my-8 sm:max-w-lg">
+            <div className="bg-zinc-900 px-4 pt-5 pb-4 sm:p-6">
+                  <div className="block absolute top-3 right-3 border-none">
+                    <button
+                      type="button"
+                      className="text-gray-400 p-2 rounded-md bg-transparent hover:text-white hover:bg-gray-800 transition"
                       onClick={onClose}
                     >
                       <span className="sr-only">Close</span>
@@ -163,7 +164,7 @@ const FileUploader = (props: Props) => {
                         viewBox="0 0 24 24"
                         strokeWidth={2}
                         stroke="currentColor"
-                        className="size-4"
+                        className="size-5"
                       >
                         <path
                           strokeLinecap="round"
@@ -171,7 +172,7 @@ const FileUploader = (props: Props) => {
                           d="M6 18 18 6M6 6l12 12"
                         />
                       </svg>
-                    </div>
+                    </button>
                   </div>
                   <div className="sm:flex sm:items-start">
                     <div className="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-black sm:mx-0 sm:h-10 sm:w-10">
@@ -190,149 +191,109 @@ const FileUploader = (props: Props) => {
                         />
                       </svg>
                     </div>
-                    <div className="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left">
+                    <div className="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left pr-8">
                       <Dialog.Title
                         as="h3"
-                        className="text-lg leading-6 font-medium text-gray-200"
+                        className="text-lg leading-6 font-medium text-gray-100"
                       >
-                        Upload Logo
+                        Upload Video
                       </Dialog.Title>
+                      <p className="mt-1 text-xs text-gray-400">
+                        Max file size: {maxSize} MB • MP4, MKV, AVI, MOV, WEBM &amp; more
+                      </p>
                     </div>
                   </div>
 
                   <div className="relative mt-4">
                     <input
                       type="file"
-                      id="file-upload"
-                      name="file-upload"
+                      id="video-file-upload"
+                      name="video-file-upload"
+                      accept="video/*,.mkv,.avi,.flv,.wmv,.ts,.m4v,.mov,.webm,.mpg,.mpeg,.3gp,.ogv"
                       onChange={handleInputChange}
-                      className="absolute cursor-pointer opacity-0 flex justify-center w-full py-20 border-2 border-gray-300 hover:border-indigo-200 border-dashed rounded-md"
+                      className="absolute inset-0 z-10 cursor-pointer opacity-0 w-full h-full"
                       disabled={props.disabled}
                     />
-                    <div className="flex justify-center px-6 py-12 border-2 border-gray-300 border-dashed rounded-md">
-                      <div className="space-y-1 text-center">
-                        <>
-                          {!attachment ? (
-                            <>
-                              <svg
-                                className="mx-auto h-12 w-12 text-gray-400"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                                aria-hidden="true"
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth="1"
-                                  d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                                />
-                              </svg>
-                              <div className="flex text-sm text-gray-600">
-                                <label
-                                  htmlFor="file-upload"
-                                  className="relative cursor-pointer rounded-md font-medium text-indigo-600"
-                                >
-                                  <span>Upload a file</span>
-                                  <input
-                                    id="file-upload"
-                                    name="file-upload"
-                                    onChange={handleInputChange}
-                                    type="file"
-                                    className="sr-only"
-                                  />
-                                </label>
-                                <p className="pl-1">or drag and drop</p>
-                              </div>
-                            </>
-                          ) : (
-                            <div className="flex flex-col items-center">
-                              {attachment ? (
-                                <video
-                                  className="bg-white w-full rounded-lg object-contain"
-                                  width="182"
-                                  height="182"
-                                  src={URL.createObjectURL(attachment)}
-                                  controls
-                                  preload="metadata"
-                                />
-                              ) : (
-                                <svg
-                                  className="mx-auto h-12 w-12 text-gray-400"
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                  stroke="currentColor"
-                                  aria-hidden="true"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth="1"
-                                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                                  />
-                                </svg>
-                              )}
-                              <div className="flex text-sm text-gray-600">
-                                <label
-                                  htmlFor="file-upload"
-                                  className="relative cursor-pointer rounded-md font-medium text-indigo-600 focus-within:outline-none"
-                                >
-                                  <p className="text-sm text-gray-600">
-                                    {attachment?.name}
-                                  </p>
-                                  <p className="text-xs text-gray-500">
-                                    {bytesToHumanReadableString(
-                                      attachment?.size
-                                    )}
-                                  </p>
-                                  <br />
-                                  <input
-                                    id="file-upload"
-                                    name="file-upload"
-                                    onChange={handleInputChange}
-                                    type="file"
-                                    className="sr-only"
-                                  />
-                                </label>
-                              </div>
+                    <div className="flex justify-center px-6 py-10 border-2 border-gray-600 border-dashed rounded-md hover:border-indigo-400 transition">
+                      <div className="space-y-2 text-center">
+                        {!attachment ? (
+                          <>
+                            <svg
+                              className="mx-auto h-12 w-12 text-gray-400"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              stroke="currentColor"
+                              aria-hidden="true"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth="1"
+                                d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                              />
+                            </svg>
+                            <div className="flex justify-center text-sm text-gray-300">
+                              <span className="font-medium text-indigo-400">
+                                Choose a video
+                              </span>
+                              <p className="pl-1 text-gray-400">
+                                or drag and drop
+                              </p>
                             </div>
-                          )}
-                        </>
+                          </>
+                        ) : (
+                          <div className="flex flex-col items-center relative z-20">
+                            <video
+                              className="bg-black w-full max-w-[260px] rounded-lg object-contain"
+                              src={previewUrl}
+                              controls
+                              preload="metadata"
+                            />
+                            <p className="mt-2 text-sm text-gray-200 break-all max-w-[260px]">
+                              {attachment.name}
+                            </p>
+                            <p className="text-xs text-gray-400">
+                              {bytesToHumanReadableString(attachment.size)}
+                            </p>
+                            <label
+                              htmlFor="video-file-upload"
+                              className="mt-2 text-xs font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer underline"
+                            >
+                              Choose a different video
+                            </label>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="mt-4 flex justify-end">
+                  <div className="mt-4 flex justify-end gap-3">
+                    <button
+                      type="button"
+                      className="px-4 py-2 rounded-xl text-sm text-gray-300 bg-gray-800 hover:bg-gray-700 transition"
+                      onClick={onClose}
+                    >
+                      Cancel
+                    </button>
                     {attachment && (
-                      <div className=" mt-2 custom-bg animate-border border overflow-hidden cursor-pointer">
-                        <p
-                          className=" bg-[#0B0616] px-5 py-2 rounded-xl"
-                          onClick={() => {
-                            console.log("");
-                            props.setAttachment(attachment);
-                            setAttachment(undefined);
-                            props.setShowUploader(false);
-                          }}
-                        >
-                          Upload File
-                        </p>
-                      </div>
+                      <button
+                        type="button"
+                        className="px-5 py-2 rounded-xl text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 transition cursor-pointer"
+                        onClick={() => {
+                          props.setAttachment(attachment);
+                          setAttachment(undefined);
+                          props.setShowUploader(false);
+                        }}
+                      >
+                        Upload &amp; Transcode
+                      </button>
                     )}
-                    {/* <Button
-                      name={"Upload"}
-                      disabled={isUploading || !attachment}
-                      onClick={uploadFile}
-                      isLoading={isUploading}
-                      icon={"outline/upload"}
-                    /> */}
                   </div>
                 </div>
-              </Dialog.Panel>
-            </Transition.Child>
-          </div>
+          </Dialog.Panel>
         </div>
-      </Dialog>
-    </Transition.Root>
+      </div>
+    </Dialog>
   );
 };
 

@@ -1,20 +1,20 @@
 import axios from "axios";
-import { useEffect, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useDispatch } from "react-redux";
 import { io } from "socket.io-client";
 import ErrorBoundary from "./components/ErrorBoundry";
 import FileUploader from "./components/FileUploaderDialog";
 import NotificationList from "./components/NotificationList";
 import Table from "./components/Table";
-import { onNotify, removeNotification } from "./store/reducers/notification";
-import { AppDispatch, RootState } from "./store/store";
+import { onNotify } from "./store/reducers/notification";
+import { AppDispatch } from "./store/store";
 import { conf } from "./config";
 import transImg from "./assets/transcoder.png";
-let socketId: any = undefined;
+
 const socket = io(conf().socketUrl, {
   path: "/api/socket.io",
   transports: ["websocket"],
-  secure: true,
+  secure: conf().socketUrl.startsWith("https://"),
   autoConnect: true,
   reconnection: true,
 });
@@ -25,207 +25,318 @@ export interface ResolutionData {
   progress: number;
 }
 
+const createInitialResolutions = (): Map<string, ResolutionData> =>
+  new Map([
+    ["1080p", { status: "Pending", url: "", progress: 0 }],
+    ["720p", { status: "Pending", url: "", progress: 0 }],
+    ["480p", { status: "Pending", url: "", progress: 0 }],
+    ["360p", { status: "Pending", url: "", progress: 0 }],
+    ["240p", { status: "Pending", url: "", progress: 0 }],
+    ["144p", { status: "Pending", url: "", progress: 0 }],
+  ]);
+
 function App() {
   const [showUploader, setShowUploader] = useState<boolean>(false);
   const [attachment, setAttachment] = useState<File | null>();
-  const [attachmentUploaded, setAttachmentUploaded] = useState<boolean>();
-  const notification = useSelector((state: RootState) => state.notification);
-  const dispatch = useDispatch<AppDispatch>();
-  const [isAllVideoTranscoded, setAllVideoTranscoded] =
-    useState<boolean>(false);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadStage, setUploadStage] = useState<string>("");
+  const [attachmentUploaded, setAttachmentUploaded] = useState<boolean>(false);
   const [progress, setProgress] = useState<number>(0);
+  const [activeVideoName, setActiveVideoName] = useState<string>("");
   const [videoResolutions, setVideoResolutions] = useState<
     Map<string, ResolutionData>
-  >(
-    new Map([
-      ["1080p", { status: "Pending", url: "", progress: 0 }],
-      ["720p", { status: "Pending", url: "", progress: 0 }],
-      ["480p", { status: "Pending", url: "", progress: 0 }],
-      ["360p", { status: "Pending", url: "", progress: 0 }],
-      ["240p", { status: "Pending", url: "", progress: 0 }],
-      ["144p", { status: "Pending", url: "", progress: 0 }],
-    ]),
-  );
+  >(createInitialResolutions);
+
+  const dispatch = useDispatch<AppDispatch>();
+  const statusSectionRef = useRef<HTMLDivElement | null>(null);
+  const activeVideoIdRef = useRef<string | null>(null);
+  const isUploadingRef = useRef<boolean>(false);
+  const notifiedDoneForRef = useRef<string | null>(null);
+
+  const previewUrl = useMemo(() => {
+    if (!attachment) return "";
+    return URL.createObjectURL(attachment);
+  }, [attachment]);
 
   useEffect(() => {
-    if (notification.notifications && notification.notifications.length > 0) {
-      notification.notifications.forEach((notification) => {
-        const id = notification.id;
-        const duration = notification.duration || 5000;
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
-        const timer = setTimeout(() => {
-          dispatch(removeNotification({ id }));
-        }, duration);
-
-        return () => clearTimeout(timer);
+  const scrollToStatus = () => {
+    setTimeout(() => {
+      requestAnimationFrame(() => {
+        statusSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
       });
+    }, 80);
+  };
+
+  useEffect(() => {
+    if (isUploading || attachmentUploaded) {
+      scrollToStatus();
     }
-  }, [notification.notifications, dispatch]);
+  }, [isUploading, attachmentUploaded]);
 
   const handleVideoResUpdate = (updateData: any) => {
-    if (updateData.operationType === "update") {
+    if (updateData?.operationType === "update") {
+      const updatedFields = updateData?.updateDescription?.updatedFields || {};
       setVideoResolutions((prevResolutions) => {
-        const newResolutions = new Map(prevResolutions); // Clone previous state
-
-        // Extract updated resolutions dynamically
-        const updatedFields = updateData.updateDescription.updatedFields; // Data from MongoDB stream
-
+        const newResolutions = new Map(prevResolutions);
         Object.entries(updatedFields).forEach(([key, value]) => {
           if (key.startsWith("resolutions.")) {
-            const resolutionKey = key.split(".")[1]; // Extract resolution (e.g., "240p", "144p")
-            newResolutions.set(resolutionKey, value as ResolutionData); // Update resolution dynamically
+            const parts = key.split(".");
+            const resolutionKey = parts[1];
+            if (parts.length === 2 && value && typeof value === "object") {
+              newResolutions.set(resolutionKey, value as ResolutionData);
+            } else if (parts.length === 3) {
+              const prev = newResolutions.get(resolutionKey) || {
+                status: "Pending",
+                url: "",
+                progress: 0,
+              };
+              newResolutions.set(resolutionKey, {
+                ...prev,
+                [parts[2]]: value,
+              } as ResolutionData);
+            }
           }
         });
-
         return newResolutions;
       });
     }
   };
 
+  const allResolutionsFinished = useMemo(() => {
+    if (!attachmentUploaded) return false;
+    const values = Array.from(videoResolutions.values());
+    return (
+      values.length > 0 &&
+      values.every((r) => r.status === "Done" || r.status === "Failed")
+    );
+  }, [attachmentUploaded, videoResolutions]);
+
+  const isJobInProgress =
+    isUploading || (attachmentUploaded && !allResolutionsFinished);
+  const hasSessionData = isUploading || attachmentUploaded;
+
+  // Warn user before refreshing, closing tab, or navigating back
+  // while transcoding is in progress or after it finishes
   useEffect(() => {
-    console.log("video res updated ", videoResolutions);
-    let allResTranscoded = true;
-    if (videoResolutions) {
-      Array.from(videoResolutions.values()).map((resolution) => {
-        if (resolution.status !== "Done") {
-          allResTranscoded = false;
-        }
-      });
-    }
-    setAllVideoTranscoded(allResTranscoded);
-  }, [videoResolutions]);
+    if (!hasSessionData) return;
+
+    const warningMessage = isJobInProgress
+      ? "Your video is currently being uploaded/transcoded. Leaving or refreshing will lose your progress and download links. Are you sure?"
+      : "Refreshing or leaving this page will clear your transcoded video status and download links. Are you sure?";
+
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = warningMessage;
+      return warningMessage;
+    };
+
+    window.history.pushState({ transcoderGuard: true }, "", window.location.href);
+    const handlePopState = () => {
+      const shouldLeave = window.confirm(warningMessage);
+      if (!shouldLeave) {
+        window.history.pushState(
+          { transcoderGuard: true },
+          "",
+          window.location.href
+        );
+      } else {
+        window.removeEventListener("popstate", handlePopState);
+        window.history.back();
+      }
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("popstate", handlePopState);
+
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [hasSessionData, isJobInProgress]);
 
   useEffect(() => {
-    if (isAllVideoTranscoded) {
+    if (!attachmentUploaded || !activeVideoIdRef.current) return;
+    const values = Array.from(videoResolutions.values());
+    const allDone = values.length > 0 && values.every((r) => r.status === "Done");
+    if (allDone && notifiedDoneForRef.current !== activeVideoIdRef.current) {
+      notifiedDoneForRef.current = activeVideoIdRef.current;
       dispatch(
         onNotify({
           title: "Video Transcoded Successfully",
           type: "success",
-          message: "Video Trancoded to all Resolutions Successfully",
-        }),
+          message: "Your video is ready in all resolutions.",
+        })
       );
     }
-  }, [isAllVideoTranscoded]);
+  }, [videoResolutions, attachmentUploaded, dispatch]);
 
+  // Register socket listeners once & rejoin active job on reconnect
   useEffect(() => {
-    socket.on("connect", async () => {
-      socketId = socket.id;
-      socket.on("TRANSCRIBER_UPDATE", (data) => {
-        console.log("transcriber event ", handleVideoResUpdate(data));
-      });
+    const onConnect = () => {
+      if (activeVideoIdRef.current) {
+        socket.emit("JOIN_TRANSCODER", activeVideoIdRef.current);
+      }
+    };
+
+    const onTranscriberUpdate = (data: any) => {
+      handleVideoResUpdate(data);
+    };
+
+    const onUploadProgress = (data: any) => {
+      const s3Pct = Math.min(100, Math.max(0, Number(data?.progress) || 0));
+      setUploadStage("Saving to cloud storage...");
+      setProgress(Math.round(50 + s3Pct * 0.5));
+    };
+
+    socket.on("connect", onConnect);
+    socket.on("TRANSCRIBER_UPDATE", onTranscriberUpdate);
+    socket.on("upload_progress", onUploadProgress);
+
+    axios.get(conf().baseUrl).catch(() => {
+      // ignore warmup ping error
     });
-    axios.get(conf().baseUrl).then((res) => {
-      console.log("res : ", res);
-    });
 
-    // const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-    //   event.preventDefault();
-    //   event.returnValue = ""; // Required for Chrome
-    //   return;
-    // };
-
-    // window.addEventListener("beforeunload", handleBeforeUnload);
-
-    // return () => {
-    //   window.removeEventListener("beforeunload", handleBeforeUnload);
-    // };
+    return () => {
+      socket.off("connect", onConnect);
+      socket.off("TRANSCRIBER_UPDATE", onTranscriberUpdate);
+      socket.off("upload_progress", onUploadProgress);
+    };
   }, []);
 
   useEffect(() => {
     if (attachment) {
-      // setInterval(() => {
-      //   setProgress((prev) => prev + 1);
-      // }, 1000);
       handleUpload();
     }
   }, [attachment]);
 
   const handleUpload = async () => {
-    if (!attachment) return;
-    setAttachmentUploaded(false);
-    console.log("upload file received");
+    if (!attachment || isUploadingRef.current || isJobInProgress) return;
 
-    // Prepare the file data to be sent in a FormData object
+    if (!socket.id) {
+      dispatch(
+        onNotify({
+          title: "Still connecting to server",
+          type: "warn",
+          message:
+            "Real-time connection isn't ready yet. Please wait a second and try again.",
+        })
+      );
+      setAttachment(null);
+      return;
+    }
+
+    isUploadingRef.current = true;
+    setIsUploading(true);
+    setAttachmentUploaded(false);
+    setVideoResolutions(createInitialResolutions());
+    setActiveVideoName(attachment.name);
+    setProgress(0);
+    setUploadStage("Uploading to server...");
+    notifiedDoneForRef.current = null;
+    scrollToStatus();
+
     const formData = new FormData();
     formData.append("file", attachment);
+    formData.append("socketId", socket.id);
 
     try {
-      if (!socketId) {
-        console.log("socket id null");
-        return;
-      }
-      formData.append("socketId", socketId.toString());
-      socket.on("upload_progress", (data) => {
-        setProgress(data.progress);
-        console.log("upload progress state : ", JSON.stringify(data, null, 4));
-      });
-
       const res = await axios.post(`${conf().baseUrl}/api/upload`, formData, {
         headers: {
           "Content-Type": "multipart/form-data",
         },
+        onUploadProgress: (progressEvent) => {
+          if (progressEvent.total) {
+            const clientPct = Math.round(
+              (progressEvent.loaded * 100) / progressEvent.total
+            );
+            setProgress(Math.round(clientPct * 0.5));
+          }
+        },
       });
+
+      const videoId = res.data?.videRes?._id?.toString();
+      if (videoId) {
+        activeVideoIdRef.current = videoId;
+        socket.emit("JOIN_TRANSCODER", videoId);
+      }
+
+      setProgress(100);
+      setUploadStage("Queued for transcoding...");
       setAttachmentUploaded(true);
-      console.log("video upload res : ", res);
-
-      socket.emit("JOIN_TRANSCODER", res.data.videRes?._id.toString());
-
-      // setMessage("File uploaded successfully!");
-      console.log(res.data);
-      setAttachment(undefined);
+      setAttachment(null);
+      scrollToStatus();
     } catch (err: any) {
       setAttachmentUploaded(false);
       setAttachment(null);
+      setProgress(0);
+      setUploadStage("");
       console.error(err);
-      console.log("error: received", err);
 
       dispatch(
         onNotify({
-          title: "Failed to Upload video",
+          title: "Failed to upload video",
           type: "danger",
           message:
-            err?.response?.data ||
-            "Internal error occurred while uploading your video",
-        }),
+            typeof err?.response?.data === "string"
+              ? err.response.data
+              : "Internal error occurred while uploading your video.",
+        })
       );
+    } finally {
+      isUploadingRef.current = false;
+      setIsUploading(false);
     }
   };
+
+  const hasActiveSection = isUploading || attachmentUploaded || Boolean(attachment);
 
   return (
     <ErrorBoundary type="chat">
       <>
         <NotificationList />
-        <div className="p-14 w-screen h-screen overflow-hidden bg-black">
-          <div className="relative w-full h-full custom-bg rounded-xl overflow-hidden animate-border">
-            {/* Gradient Overlay */}
-            <div className="absolute inset-0 bg-gradient-to-b from-transparent to-black opacity-90 z-10 pointer-events-none"></div>
+        <div className="w-full bg-black px-4 sm:px-8 md:px-12 py-4 sm:py-8 md:py-10 min-h-dvh flex items-stretch">
+          <div className="relative w-full custom-bg rounded-xl overflow-hidden animate-border flex">
+            <div className="absolute inset-0 bg-gradient-to-b from-transparent to-black opacity-90 z-10 pointer-events-none" />
 
-            {/* Glassmorphism Container */}
-            <div className=" relative z-20 w-full h-full bg-black bg-opacity-50 backdrop-blur-3xl flex items-center justify-between rounded-xl">
-              <div className="w-full h-full flex-1 p-10 flex flex-col items-start justify-center">
-                <h2 className="text-white font-bold text-4xl">
+            <div className="relative z-20 w-full bg-black bg-opacity-50 backdrop-blur-3xl flex flex-col md:flex-row items-center justify-between rounded-xl">
+              <div className="w-full flex-1 flex flex-col items-start justify-center p-6 sm:p-10 md:p-14">
+                <h2 className="text-white font-bold text-3xl sm:text-4xl md:text-5xl leading-tight">
                   Transform Your Videos Effortlessly
                 </h2>
-                <h3 className="text-[1rem]  text-gray-400 mt-2 break break-words ">
-                  Quick, Reliable, and High-Quality Video Transcoding at Your
-                  Fingertips Including 4K, 2K, 1080p, 720p, 360p, 240p, and 144p
-                  Resolutions
+                <h3 className="text-sm sm:text-base md:text-lg text-gray-300 mt-3 max-w-2xl">
+                  Fast, reliable video transcoding into 1080p, 720p, 480p, 360p,
+                  240p, and 144p resolutions.
                 </h3>
-                <div
-                  className=" mt-20 custom-bg animate-border border overflow-hidden cursor-pointer"
-                  onClick={() => {
-                    setShowUploader(true);
-                  }}
-                >
-                  <p className=" bg-[#0B0616] px-5 py-2 rounded-xl">
-                    Get Started
+                {!isJobInProgress ? (
+                  <button
+                    type="button"
+                    className="mt-10 sm:mt-14 px-6 py-2.5 rounded-xl text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 transition cursor-pointer"
+                    onClick={() => setShowUploader(true)}
+                  >
+                    {allResolutionsFinished
+                      ? "Upload Another Video"
+                      : "Get Started"}
+                  </button>
+                ) : (
+                  <p className="mt-10 sm:mt-14 text-sm text-indigo-300 font-medium">
+                    Transcoding in progress, please keep this page open until it
+                    completes.
                   </p>
-                </div>
+                )}
               </div>
-              <div className="flex-1 p-28 overflow-hidden flex justify-center items-center pr-11 ">
+              <div className="flex-1 w-full p-6 sm:p-10 md:p-12 overflow-hidden flex justify-center items-center">
                 <img
                   src={transImg}
-                  className="w-[90%] h-[90%] object-contain "
+                  alt="Video transcoder preview"
+                  className="w-full max-w-md lg:max-w-xl object-contain"
                 />
               </div>
             </div>
@@ -236,34 +347,57 @@ function App() {
             websiteId=""
             setShowUploader={setShowUploader}
             setFileUploaded={() => {}}
-            disabled={false}
+            disabled={isJobInProgress}
             setAttachment={setAttachment}
           />
         </div>
-        <div className="w-full h-fit bg-black pb-10">
-          {attachmentUploaded && <Table videoResolutions={videoResolutions} />}
-          {attachment && (
-            <div className="px-8 py-4 rel ">
-              <div className="relative w-[30rem] custom-bg rounded-xl overflow-hidden animate-border">
-                {/* Video Element */}
-                <video controls className="rounded-lg w-full">
-                  <source
-                    src={URL.createObjectURL(attachment)}
-                    type="video/mp4"
-                  />
-                  Your browser does not support the video tag.
-                </video>
 
-                {/* Progress Percentage in the Center */}
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <div className="bg-black/50 text-white px-3 py-1 rounded-full text-lg font-semibold">
+        {hasActiveSection && (
+          <div
+            ref={statusSectionRef}
+            className="w-full min-h-[50dvh] bg-black pb-16 pt-6 scroll-mt-4"
+          >
+            {isUploading && (
+              <div className="w-[92%] max-w-5xl mx-auto mb-6 rounded-xl bg-zinc-900/90 border border-zinc-800 p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-sm font-medium text-white truncate pr-4">
+                    {uploadStage || "Uploading..."}{" "}
+                    {activeVideoName ? `(${activeVideoName})` : ""}
+                  </p>
+                  <span className="text-sm font-semibold text-indigo-300 tabular-nums">
                     {progress}%
-                  </div>
+                  </span>
                 </div>
+                <div className="w-full h-2.5 bg-zinc-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-500 transition-all duration-200"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+                {attachment && previewUrl && (
+                  <div className="mt-4 max-w-sm rounded-lg overflow-hidden border border-zinc-800">
+                    <video
+                      controls
+                      src={previewUrl}
+                      className="w-full bg-black"
+                    />
+                  </div>
+                )}
               </div>
-            </div>
-          )}
-        </div>
+            )}
+
+            {attachmentUploaded && (
+              <>
+                {activeVideoName && (
+                  <p className="w-[92%] max-w-5xl mx-auto mb-3 text-xs text-zinc-400 truncate">
+                    Active video: <span className="text-zinc-200">{activeVideoName}</span>
+                  </p>
+                )}
+                <Table videoResolutions={videoResolutions} />
+              </>
+            )}
+          </div>
+        )}
       </>
     </ErrorBoundary>
   );

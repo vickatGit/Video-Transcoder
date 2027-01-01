@@ -1,5 +1,5 @@
 import { Transition } from "@headlessui/react";
-// import { XMarkIcon } from "@heroicons/react/20/solid";
+import { XMarkIcon } from "@heroicons/react/20/solid";
 import { Fragment, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import ErrorBoundary from "./ErrorBoundry";
@@ -11,18 +11,21 @@ const NotificationList = () => {
   const notification = useSelector((state: RootState) => state.notification);
 
   useEffect(() => {
-    if (notification.notifications && notification.notifications.length > 0) {
-      notification.notifications.forEach((notification) => {
-        const id = notification.id;
-        const duration = notification.duration || 5000;
-
-        const timer = setTimeout(() => {
-          dispatch(removeNotification({ id }));
-        }, duration);
-
-        return () => clearTimeout(timer);
-      });
+    if (!notification.notifications || notification.notifications.length === 0) {
+      return;
     }
+
+    const timers = notification.notifications.map((item) => {
+      const id = item.id;
+      const duration = item.duration || 5000;
+      return setTimeout(() => {
+        dispatch(removeNotification({ id }));
+      }, duration);
+    });
+
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+    };
   }, [notification.notifications, dispatch]);
 
   return (
@@ -76,9 +79,10 @@ const NotificationList = () => {
                             </span>
                           </div>
                         </ErrorBoundary>
-                        {/* <div className="ml-4 flex flex-shrink-0">
+                        <div className="ml-4 flex flex-shrink-0">
                           <button
-                            className="inline-flex rounded-md bg-white text-gray-400 hover:text-gray-500 focus:outline-none"
+                            type="button"
+                            className="inline-flex rounded-md bg-white text-gray-400 hover:text-gray-600 focus:outline-none p-1"
                             onClick={() =>
                               dispatch(
                                 removeNotification({ id: notification.id })
@@ -88,7 +92,7 @@ const NotificationList = () => {
                             <span className="sr-only">Close</span>
                             <XMarkIcon className="h-5 w-5" aria-hidden="true" />
                           </button>
-                        </div> */}
+                        </div>
                       </div>
                     </div>
                   </div>

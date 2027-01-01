@@ -20,11 +20,10 @@ export default function Error(props: Props) {
   }, [window.navigator.onLine]);
 
   const mailto = () => {
-    const mailLink = "mailto:support@finexo.in";
-    const subject = `Error in ${window.location.href}`;
-    const body = `\n\n\nPlease describe the error in detail and also attach the screenshot of the page on which you encountered error.\nError Details:\n\n${props.error}\nComponent Stack:${props.errorInfo}`;
+    const subject = `Transcoder Error in ${window.location.href}`;
+    const body = `\n\n\nPlease describe the error in detail and attach a screenshot if possible.\nError Details:\n\n${props.error}\nComponent Stack:${props.errorInfo}`;
 
-    return `${mailLink}?subject=${encodeURIComponent(
+    return `mailto:?subject=${encodeURIComponent(
       subject
     )}&body=${encodeURIComponent(body)}`;
   };
@@ -46,16 +45,8 @@ export default function Error(props: Props) {
               We have encountered some errors.
             </h1>
             <p className="mt-3 text-base text-gray-500">
-              Please try again after refreshing your page. If you still see this
-              page, please report it to{" "}
-              <a
-                target="_blank"
-                rel="noopener noreferrer"
-                href={mailto()}
-                className="text-indigo-600 hover:text-indigo-500"
-              >
-                support@finexo.in
-              </a>
+              Please try again after refreshing your page. If the issue keeps
+              happening, you can report the error details below.
             </p>
             <div className="flex items-center gap-6 mt-6 justify-center">
               <button
