@@ -9,6 +9,7 @@ import Table from "./components/Table";
 import { onNotify, removeNotification } from "./store/reducers/notification";
 import { AppDispatch, RootState } from "./store/store";
 import { conf } from "./config";
+import transImg from "./assets/transcoder.png";
 let socketId: any = undefined;
 const socket = io(conf().socketUrl, {
   path: "/api/socket.io",
@@ -43,7 +44,7 @@ function App() {
       ["360p", { status: "Pending", url: "", progress: 0 }],
       ["240p", { status: "Pending", url: "", progress: 0 }],
       ["144p", { status: "Pending", url: "", progress: 0 }],
-    ])
+    ]),
   );
 
   useEffect(() => {
@@ -101,7 +102,7 @@ function App() {
           title: "Video Transcoded Successfully",
           type: "success",
           message: "Video Trancoded to all Resolutions Successfully",
-        })
+        }),
       );
     }
   }, [isAllVideoTranscoded]);
@@ -185,7 +186,7 @@ function App() {
           message:
             err?.response?.data ||
             "Internal error occurred while uploading your video",
-        })
+        }),
       );
     }
   };
@@ -223,7 +224,7 @@ function App() {
               </div>
               <div className="flex-1 p-28 overflow-hidden flex justify-center items-center pr-11 ">
                 <img
-                  src="https://www.infracloud.io/assets/img/service-mesh/service-mesh-commercial-support-n-training.svg"
+                  src={transImg}
                   className="w-[90%] h-[90%] object-contain "
                 />
               </div>
