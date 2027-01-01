@@ -33,7 +33,11 @@ const io = require("socket.io")(server, {
   path: "/api/socket.io",
   cors: {
     origin: (origin: any, callback: any) => {
-      if (origin === conf().appUrl) {
+      const allowedOrigins =
+        process.env.ENV === "DEV"
+          ? ["http://localhost:5173", "http://localhost:5174"]
+          : [conf().appUrl];
+      if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
         callback(new Error("Not allowed by CORS"));
@@ -43,14 +47,32 @@ const io = require("socket.io")(server, {
   maxHttpBufferSize: 1e8,
 });
 
-export let ioSocket: any;
+export let ioSocket: any = io;
 io.on("connection", (socket: any) => {
-  ioSocket = io;
   console.log("socket got connected : ", socket?.id);
+  let activeChangeStream: any = null;
+
+  const closeActiveStream = async () => {
+    if (activeChangeStream) {
+      try {
+        await activeChangeStream.close();
+      } catch (err) {
+        console.error("Error closing change stream:", err);
+      }
+      activeChangeStream = null;
+    }
+  };
+
   socket.on("JOIN_TRANSCODER", async (videoId: string) => {
-    console.log(`socket id : ${socket.id} joined `);
+    console.log(`socket id : ${socket.id} joined ${videoId}`);
+    if (!videoId || !mongoose.Types.ObjectId.isValid(videoId)) {
+      console.warn("Invalid videoId for JOIN_TRANSCODER:", videoId);
+      return;
+    }
+
+    await closeActiveStream();
+
     try {
-      // Create a pipeline that watches for changes on the specified document
       const pipeline = [
         {
           $match: {
@@ -58,17 +80,23 @@ io.on("connection", (socket: any) => {
           },
         },
       ];
-      // Create the change stream on the VideoModel collection
-      const changeStream = VideoModel.watch(pipeline);
+      activeChangeStream = VideoModel.watch(pipeline);
 
-      // When a change is detected, emit the update directly to the current socket
-      changeStream.on("change", (change) => {
+      activeChangeStream.on("change", (change: any) => {
         console.log("📌 Change detected:", change);
-        // This sends the change event back to the socket that emitted JOIN_TRANSCODER
         socket.emit("TRANSCRIBER_UPDATE", change);
+      });
+
+      activeChangeStream.on("error", (err: any) => {
+        console.error("❌ Change stream error:", err);
       });
     } catch (err) {
       console.error("❌ Error watching document:", err);
     }
+  });
+
+  socket.on("disconnect", () => {
+    console.log("socket disconnected:", socket?.id);
+    closeActiveStream();
   });
 });

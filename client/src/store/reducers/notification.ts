@@ -52,7 +52,9 @@ const notificationSlice = createSlice({
         duration?: number;
       }>
     ) => {
-      const id = Date.now().toString(36);
+      const id = `${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 7)}`;
       const notify =
         action.payload.type === "success"
           ? notifyTypes[0]
